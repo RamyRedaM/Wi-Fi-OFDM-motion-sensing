@@ -1,0 +1,64 @@
+menu "CSI Streamer configuration"
+
+    config CSI_WIFI_SSID
+        string "WiFi SSID (2.4 GHz)"
+        default "YourSSID"
+
+    config CSI_WIFI_PASSWORD
+        string "WiFi password"
+        default "YourPassword"
+
+    config CSI_AGG_IP
+        string "Aggregator IP (PC / Raspberry Pi running aggregator.py)"
+        default "192.168.1.50"
+
+    config CSI_AGG_PORT
+        int "Aggregator UDP port (CSI stream)"
+        range 1024 65535
+        default 5566
+
+    config CSI_FEEDBACK_PORT
+        int "Local UDP port for status feedback from the aggregator"
+        range 1024 65535
+        default 5567
+
+    config CSI_NODE_ID
+        int "Node ID (unique per sensor board)"
+        range 1 254
+        default 1
+
+    config CSI_PING_INTERVAL_MS
+        int "Gateway ping interval in ms (10 ms = 100 CSI frames/s)"
+        range 2 1000
+        default 10
+
+    config CSI_OLED_ENABLE
+        bool "SSD1306 OLED attached"
+        default y
+
+    config CSI_OLED_ADDR
+        hex "SSD1306 I2C address"
+        default 0x3C
+        depends on CSI_OLED_ENABLE
+
+    config CSI_PIN_SDA
+        int "I2C SDA GPIO"
+        default 8
+
+    config CSI_PIN_SCL
+        int "I2C SCL GPIO"
+        default 9
+
+    config CSI_PIN_LED
+        int "Motion LED GPIO"
+        default 5
+
+    config CSI_PIN_BUTTON
+        int "Button GPIO (active low, internal pull-up)"
+        default 6
+
+    config CSI_PIN_BUZZER
+        int "Buzzer driver GPIO (NPN base via 1k)"
+        default 4
+
+endmenu

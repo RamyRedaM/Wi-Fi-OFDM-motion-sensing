@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  host-python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy matplotlib pytest schemdraw pillow
+      - name: Unit tests (protocol + DSP on the simulated channel)
+        run: cd host/aggregator && python -m pytest -q tests
+      - name: Byte-compile every script
+        run: python -m py_compile host/aggregator/*.py host/wisense/*.py tools/*.py hardware/schematic/*.py
+
+  firmware-esp-idf:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [esp32s3, esp32]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build csi_streamer (${{ matrix.target }})
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5
+          target: ${{ matrix.target }}
+          path: firmware/csi_streamer
+
+  firmware-esphome:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install esphome
+      - name: Validate ESPHome configs
+        run: |
+          cd firmware/esphome
+          KEY=$(python -c "import os,base64;print(base64.b64encode(os.urandom(32)).decode())")
+          sed "s|REPLACE_WITH_32_BYTE_BASE64_KEY_xxxxxxxxxxxxx=|$KEY|" secrets.yaml.example > secrets.yaml
+          esphome config espectre-s3.yaml > /dev/null
+          esphome config espectre-c6.yaml > /dev/null

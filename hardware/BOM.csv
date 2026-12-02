@@ -1,0 +1,18 @@
+Ref,Qty,Part,Value / Model,Package,Notes,Approx USD
+U1,1,MCU dev board,ESP32-S3-DevKitC-1U (N8R8 or N16R8),Module,"-1U has U.FL for an external antenna; the -1 (PCB antenna) also works, with lower sensitivity",12.00
+ANT1,1,2.4 GHz antenna,"Dipole 3-5 dBi, RP-SMA + U.FL to RP-SMA pigtail 10-15 cm",-,Never power the radio without an antenna,4.00
+U2,1,OLED display,"SSD1306 0.96"" 128x64, I2C, address 0x3C",4-pin module,"VCC, GND, SCL, SDA; most include 4.7k pull-ups",3.00
+LED1,1,LED,"5 mm, green",THT,Motion indicator,0.05
+R1,1,Resistor,330 ohm 1/4 W,THT,LED current ~4 mA,0.02
+BZ1,1,Active buzzer,5 V,THT,"Active (has its own oscillator); polarity: + to 5V",0.40
+Q1,1,NPN transistor,S8050 or 2N2222,TO-92,Low-side buzzer switch,0.05
+R2,1,Resistor,1 kohm 1/4 W,THT,Base resistor,0.02
+R3,1,Resistor,10 kohm 1/4 W,THT,"Base pull-down, keeps buzzer off at boot",0.02
+D1,1,Diode,1N4148,DO-35,"Flyback, only needed for magnetic buzzers",0.03
+SW1,1,Push button,6x6 mm tactile,THT,"Short press: buzzer on/off; hold 2 s: recalibrate",0.05
+C1,1,Capacitor,100 nF ceramic,THT,OLED decoupling,0.03
+C2,1,Capacitor,100 nF ceramic,THT,Button debounce,0.03
+C3,1,Capacitor,10 uF (100 uF ok) electrolytic,THT,5 V bulk near buzzer,0.05
+-,1,Breadboard + jumpers,830 points,-,Or perfboard for a permanent build,4.00
+-,1,USB-C cable + 5 V 1 A supply,-,-,Powers the DevKit,3.00
+-,1,Raspberry Pi 4/5 or any PC,Optional,-,Needed for Path B and Path C only,-

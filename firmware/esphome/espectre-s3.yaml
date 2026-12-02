@@ -1,0 +1,261 @@
+# =============================================================================
+# Wi-Fi OFDM motion sensing: ESPectre firmware for ESP32-S3-DevKitC-1U
+# Hardware: see hardware/schematic (OLED GPIO8/9, LED GPIO5, button GPIO6,
+#           buzzer driver GPIO4)
+# Flash:    esphome run espectre-s3.yaml
+# =============================================================================
+substitutions:
+  name: wifi-motion-s3
+  friendly_name: "WiFi Motion Sensor"
+  pin_sda: GPIO8
+  pin_scl: GPIO9
+  pin_led: GPIO5
+  pin_button: GPIO6
+  pin_buzzer: GPIO4
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  project:
+    name: ramyredam.wifi-ofdm-motion-sensing
+    version: "1.0.0"
+  on_boot:
+    priority: -100
+    then:
+      - script.execute:
+          id: beep
+          count: 2
+
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+  framework:
+    type: esp-idf
+
+logger:
+  level: INFO
+
+api:
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none            # CSI needs the radio awake
+  ap:
+    ssid: "WiFiMotion Fallback"
+    password: !secret fallback_password
+
+captive_portal:
+
+# -----------------------------------------------------------------------------
+# CSI motion engine (runs entirely on the ESP32)
+# -----------------------------------------------------------------------------
+espectre:
+  id: csi
+  detection_algorithm: lightweight # or high_accuracy
+  traffic_generator_mode: ping     # pings the gateway to create CSI frames
+  csi_target_pps: 100
+  evaluation_interval: 250ms
+  window_size: 1000ms
+  motion_on_hits: 4                # ~1 s of hits before MOTION
+  motion_off_hits: 3
+  hampel_filter:
+    window: 7
+    threshold: 5.0
+  lowpass_filter:
+    cutoff: 11Hz
+
+# -----------------------------------------------------------------------------
+# Entities exposed to Home Assistant
+# -----------------------------------------------------------------------------
+binary_sensor:
+  - platform: espectre
+    motion:
+      name: "Motion"
+      id: motion
+      on_press:
+        - if:
+            condition:
+              switch.is_on: buzzer_enable
+            then:
+              - script.execute:
+                  id: beep
+                  count: 1
+    calibrating:
+      name: "Calibrating"
+      id: calibrating
+
+  # Physical button: short press toggles buzzer, hold 2 s recalibrates
+  - platform: gpio
+    name: "Front Button"
+    id: front_button
+    pin:
+      number: ${pin_button}
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    filters:
+      - delayed_on: 30ms
+      - delayed_off: 30ms
+    on_click:
+      - min_length: 30ms
+        max_length: 1500ms
+        then:
+          - switch.toggle: buzzer_enable
+      - min_length: 2000ms
+        max_length: 10000ms
+        then:
+          - button.press: recalibrate
+          - script.execute:
+              id: beep
+              count: 3
+
+sensor:
+  - platform: espectre
+    movement:
+      name: "Movement Score"
+      id: movement
+    diagnostics:
+      id: espectre_diagnostics
+      update_interval: 30s
+      csi_accepted_rate:
+        name: "CSI Accepted Rate"
+        id: csi_rate
+      csi_callback_rate:
+        name: "CSI Callback Rate"
+      traffic_tx_rate:
+        name: "Traffic TX Rate"
+  - platform: wifi_signal
+    name: "WiFi RSSI"
+    id: rssi
+    update_interval: 5s
+
+number:
+  - platform: espectre
+    threshold:
+      name: "Threshold"
+      id: threshold
+    motion_on_hits:
+      name: "Motion On Hits"
+    motion_off_hits:
+      name: "Motion Off Hits"
+
+select:
+  - platform: espectre
+    detection_algorithm:
+      name: "Detection Profile"
+    traffic_generator_mode:
+      name: "CSI Traffic Source"
+    csi_sample_spacing:
+      name: "CSI Packet Spacing"
+
+button:
+  - platform: espectre
+    name: "Recalibrate"
+    id: recalibrate
+  - platform: restart
+    name: "Restart"
+
+switch:
+  - platform: espectre
+    sensing:
+      name: "Sensing"
+      id: sensing
+  - platform: template
+    name: "Buzzer Alerts"
+    id: buzzer_enable
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+
+# -----------------------------------------------------------------------------
+# Local I/O: LED, buzzer
+# -----------------------------------------------------------------------------
+output:
+  - platform: gpio
+    pin: ${pin_led}
+    id: led_out
+  - platform: gpio
+    pin: ${pin_buzzer}
+    id: buzzer_out
+
+# LED follows motion, blinks fast while calibrating
+interval:
+  - interval: 125ms
+    then:
+      - lambda: |-
+          static bool blink = false;
+          blink = !blink;
+          if (id(calibrating).state) {
+            if (blink) id(led_out).turn_on(); else id(led_out).turn_off();
+          } else if (id(motion).state) {
+            id(led_out).turn_on();
+          } else {
+            id(led_out).turn_off();
+          }
+
+script:
+  - id: beep
+    mode: queued
+    parameters:
+      count: int
+    then:
+      - repeat:
+          count: !lambda "return count;"
+          then:
+            - output.turn_on: buzzer_out
+            - delay: 120ms
+            - output.turn_off: buzzer_out
+            - delay: 120ms
+
+# -----------------------------------------------------------------------------
+# OLED status screen
+# -----------------------------------------------------------------------------
+i2c:
+  sda: ${pin_sda}
+  scl: ${pin_scl}
+  frequency: 400kHz
+  scan: true
+
+font:
+  - file: "gfonts://Roboto"
+    id: f_small
+    size: 11
+  - file: "gfonts://Roboto@700"
+    id: f_big
+    size: 20
+
+display:
+  - platform: ssd1306_i2c
+    model: "SSD1306 128x64"
+    address: 0x3C
+    update_interval: 250ms
+    lambda: |-
+      float m  = id(movement).has_state()  ? id(movement).state  : 0.0f;
+      float th = id(threshold).has_state() ? id(threshold).state : 0.0f;
+      float r  = id(rssi).has_state()      ? id(rssi).state      : 0.0f;
+
+      it.printf(0, 0, id(f_small), "score %.2f", m);
+      it.printf(127, 0, id(f_small), TextAlign::TOP_RIGHT, "%.0f dBm", r);
+
+      if (id(calibrating).state) {
+        it.print(64, 16, id(f_big), TextAlign::TOP_CENTER, "CALIBRATE");
+        it.print(64, 44, id(f_small), TextAlign::TOP_CENTER, "keep the room empty");
+        return;
+      }
+
+      it.print(64, 16, id(f_big), TextAlign::TOP_CENTER, id(motion).state ? "MOTION" : "idle");
+
+      // movement bar with the threshold marker
+      int w  = (int)(std::min(std::max(m, 0.0f), 1.0f) * 124);
+      int tx = (int)(std::min(std::max(th, 0.0f), 1.0f) * 124);
+      it.rectangle(0, 46, 128, 12);
+      it.filled_rectangle(2, 48, w, 8);
+      it.line(2 + tx, 42, 2 + tx, 61);
+      if (!id(buzzer_enable).state) it.print(127, 32, id(f_small), TextAlign::TOP_RIGHT, "mute");

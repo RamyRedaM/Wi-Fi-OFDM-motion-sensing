@@ -1,0 +1,20 @@
+# ESP-IDF
+firmware/csi_streamer/build/
+firmware/csi_streamer/sdkconfig
+firmware/csi_streamer/sdkconfig.old
+firmware/csi_streamer/managed_components/
+firmware/csi_streamer/dependencies.lock
+# ESPHome
+firmware/esphome/secrets.yaml
+firmware/esphome/.esphome/
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+# Data
+*.csv
+!hardware/*.csv
+session*.png
+dashboard*.png
+!docs/images/*.png
