@@ -4,6 +4,12 @@
 
 **Detect people moving near your WiFi router, with no camera, by reading the OFDM channel state information (CSI) of ordinary 2.4 GHz WiFi on an ESP32.**
 
+### ▶ Watch: how it works in 10 seconds
+
+[![10-second explainer: a person walks into the Wi-Fi link and the CSI dashboard switches from idle to MOTION](docs/media/wifi-motion-explainer.gif)](docs/media/wifi-motion-explainer.mp4)
+
+*Click the animation for the full-quality MP4 with sound. The scene-by-scene theory is in [section 2.1](#21-the-explainer-video-scene-by-scene).*
+
 ![System overview](docs/images/block-diagram.png)
 
 A person who walks into the radio path between your router and a small ESP32 board changes how the 64 OFDM subcarriers of each WiFi frame arrive. This project captures those per-subcarrier changes (the CSI) and turns them into:
@@ -28,7 +34,7 @@ All three paths use **the same circuit**: an ESP32-S3 with an external antenna, 
 ## Contents
 
 1. [Repository layout](#1-repository-layout)
-2. [How it works](#2-how-it-works)
+2. [How it works](#2-how-it-works): [video walkthrough](#21-the-explainer-video-scene-by-scene), [why the stripes appear](#22-why-the-waterfall-shows-diagonal-stripes), [relation to 5G/6G ISAC](#23-relation-to-5g--6g-isac)
 3. [Hardware](#3-hardware): bill of materials, schematic, wiring, placement
 4. [Path A: ESPectre on ESPHome (easiest)](#4-path-a-espectre-on-esphome-easiest)
 5. [Path B: raw CSI streamer + Python aggregator](#5-path-b-raw-csi-streamer--python-aggregator)
@@ -72,7 +78,8 @@ Wi-Fi-OFDM-motion-sensing/
 │   │   └── tests/test_pipeline.py
 │   └── wisense/wisense_bridge.py         # Path C
 ├── tools/                                # scripts that generate the docs images
-└── docs/images/                          # screenshots and diagrams used below
+├── docs/images/                          # screenshots and diagrams used below
+└── docs/media/                           # explainer video (MP4) and its GIF preview
 ```
 
 ---
@@ -96,6 +103,50 @@ Path B's signal chain (`host/aggregator/dsp.py`):
 | 5 | On/off hysteresis (4 hits on, 8 hits off at 4 Hz) | stable MOTION / idle |
 | 6 | Mean amplitude profile vs. baseline (in baseline σ) + RSSI drop | **proximity index** 0 to 1 |
 | 7 | 30 s window, decimate to 10 Hz, first principal component, FFT peak in 6 to 30 bpm | **breathing rate** (only when idle and near) |
+
+### 2.1 The explainer video, scene by scene
+
+[![Explainer video](docs/media/wifi-motion-explainer.gif)](docs/media/wifi-motion-explainer.mp4)
+
+The video is a cartoon illustration of the real pipeline. The left half is the room, the right half is the CSI dashboard. Real dashboard output, from the simulator, is in [section 5.4](#54-run-the-aggregator).
+
+| Time | What you see | What is happening in the radio and the code |
+|---|---|---|
+| 0 to 2 s | Empty room. Blue dots fly from the router to the ESP32, one per hi-hat tick. The waterfall is faint noise, the score is flat, the state is **idle**. | Each dot is one frame answering the ESP32's ping (the firmware sends about 100 per second). For every frame the radio estimates **H(f)** on 52 subcarriers. With nothing moving, H(f) is a fixed sum of the direct path and wall reflections, so it only changes by receiver noise. This is the **empty-room baseline** the aggregator learns during calibration. |
+| 2 s | The door snaps open. | A new scatterer (a person) enters the room, but far from the link: its reflected path is weak, so the CSI barely changes yet. |
+| 2.5 to 5 s | The person walks toward the camera into the yellow **sensing zone**. Some dots turn orange and bounce off the chest. Diagonal red/blue stripes grow on the waterfall, the score climbs, the proximity bar fills. | The body adds a reflected path `a·e^(−j2πfτ)` to every subcarrier. As the person moves, the path length (delay τ) changes, so this term rotates in phase and beats against the static paths: subcarrier amplitudes swing up and down (the stripes, explained in 2.2). Entering the **Fresnel zone** makes the reflection strong, so the swings get bigger. The aggregator turns that into a rising **motion score** (variance of spatial turbulence vs. the baseline) and a rising **proximity index** (how far the amplitude profile has moved from the baseline). |
+| 5 s | The score crosses the dashed **threshold**. The dashboard flips to **MOTION**, the ESP32's OLED says MOTION, the green LED lights and the buzzer beeps. | The hysteresis logic needs several evaluations above the threshold before it declares MOTION, so a single noisy frame cannot trigger it. The host sends the result back over UDP 5567 and the firmware drives the OLED, LED (GPIO5) and buzzer (GPIO4). In Path A, ESPectre does the same decision on the ESP32 itself. |
+| 5.5 to 8 s | The person stands in the link and waves. Stripes keep moving, the score stays high, proximity reads **NEAR**. | Arm motion keeps changing the reflected path, so the variance stays high. If the person stood perfectly still, the score would fall back below the threshold. Then the only remaining signal is breathing: a slow 0.1 to 0.5 Hz ripple that Path B extracts with PCA and an FFT. |
+| 8 to 10 s | End card. | |
+
+### 2.2 Why the waterfall shows diagonal stripes
+
+For one subcarrier at frequency *f*, the channel is the static part plus the body's reflection:
+
+```
+H(f, t) = H_static(f) + a(t) · exp(−j 2π f τ(t))
+```
+
+- **Across subcarriers (vertical axis):** the reflected term's phase changes with *f*, so |H| alternately adds and cancels. The ripple repeats every `1 / Δτ` Hz, where Δτ is the extra delay of the body path compared with the direct path. A person 1.5 m off the link adds roughly 1 m of path (Δτ ≈ 3.3 ns), so one ripple spans about 300 MHz, wider than the 20 MHz channel. Real stripes are therefore broad, often one smooth slope across the whole band. The cartoon squeezes them so they are easy to see.
+- **Over time (horizontal axis):** as the person moves, τ(t) changes and the pattern slides. A path-length change of one wavelength (12.3 cm at 2.4 GHz) moves the pattern through a full cycle. That makes the stripes diagonal, and the slant is the **Doppler** of the moving body.
+- **Size of the swing:** set by `a(t)`, the strength of the reflection. It is largest inside the first Fresnel zone, which is why the score rises as the person approaches the link and why placement matters (section 3.5).
+
+The ESP32's amplitude-only view loses the absolute phase, because the router's and the ESP32's clocks are not synchronized. Amplitude still carries the add-and-cancel pattern, which is all that motion detection needs.
+
+### 2.3 Relation to 5G / 6G ISAC
+
+This project uses the same idea as Integrated Sensing and Communication (ISAC) in 5G-Advanced and 6G, and as IEEE 802.11bf WLAN sensing: estimate the channel from known reference symbols, remove the static clutter, then look at what changes.
+
+| | This project | 5G-Advanced / 6G ISAC |
+|---|---|---|
+| Reference signal | 802.11 L-LTF (in every frame) | DMRS, CSI-RS, PRS, SRS or a dedicated sensing RS |
+| Geometry | Bistatic: router transmits, ESP32 receives | Monostatic (same gNB) or bistatic / multistatic |
+| Clutter removal | Empty-room baseline calibration | Background subtraction / static clutter filtering |
+| What it measures | Amplitude change only: motion, presence, breathing | Coherent delay, Doppler and angle: range, velocity, position |
+| Bandwidth and antennas | 20 MHz, 1 antenna | Up to hundreds of MHz, massive MIMO arrays |
+| Output | "Something moved" + relative proximity | Target detection and tracking with coordinates |
+
+In short, this project shows the detection front end of ISAC on a USD 15 board. Turning it into a radar would need coherent phase, wide bandwidth and antenna arrays.
 
 ---
 
